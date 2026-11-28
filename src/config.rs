@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use crate::terminal::*;
 
-pub const VERSION: &str = "2.3.1";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, PartialEq, Clone)]
 pub enum InstallMode {

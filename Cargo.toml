@@ -1,6 +1,6 @@
 [package]
 name = "debtoarch"
-version = "2.3.1"
+version = "2.4.0"
 edition = "2021"
 authors = ["mudoker <huuquoc7603@gmail.com>"]
 description = "Lightning-fast, zero-copy Debian to Arch Linux package converter with automated desktop remediation"
