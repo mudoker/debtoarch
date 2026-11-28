@@ -30,11 +30,13 @@ impl ConversionOrchestrator {
         let deb_name = self.config.input_deb.file_name().unwrap_or_default().to_string_lossy();
         print_info(&format!("Processing Debian package: {deb_name}"));
 
-        // Setup scratch workspace
-        let base_cache = std::env::var("HOME")
-            .map(|h| PathBuf::from(h).join(".cache/debtoarch"))
-            .unwrap_or_else(|_| std::env::temp_dir());
-        let temp_dir = base_cache.join(format!("build-{}", std::process::id()));
+        // Setup high-speed RAM-backed scratch workspace
+        let temp_base = if Path::new("/dev/shm").is_dir() {
+            PathBuf::from("/dev/shm")
+        } else {
+            std::env::temp_dir()
+        };
+        let temp_dir = temp_base.join(format!("debtoarch-{}", std::process::id()));
         let _ = fs::remove_dir_all(&temp_dir);
         fs::create_dir_all(&temp_dir).expect("Failed to create temporary working directory");
 
@@ -46,9 +48,21 @@ impl ConversionOrchestrator {
         }
         let _guard = CleanupGuard(&temp_dir);
 
-        // 1. Inspect archive & extract control metadata
+        // 1. Inspect archive & parallel stream extraction
         print_step("Inspecting .deb archive structure & streaming control metadata...");
         let members = deb::inspect_deb_members(&self.config.input_deb);
+        let pkgdir = temp_dir.join("pkgdir");
+        fs::create_dir_all(&pkgdir).unwrap();
+
+        let deb_path_clone = self.config.input_deb.clone();
+        let data_member = members.data_member.clone();
+        let pkgdir_clone = pkgdir.clone();
+
+        print_info("Streaming package payload (zero-disk-copy multi-core engine)...");
+        let data_handle = std::thread::spawn(move || {
+            extractor::stream_decompress_payload(&deb_path_clone, &data_member, &pkgdir_clone);
+        });
+
         let control_dir = temp_dir.join("control_meta");
         fs::create_dir_all(&control_dir).unwrap();
         deb::extract_control_meta(&self.config.input_deb, &members.control_member, &control_dir);
@@ -75,11 +89,8 @@ impl ConversionOrchestrator {
         println!("  {DIM}• Architecture: {BOLD}{pkgarch}{NC}");
         println!("  {DIM}• Description:  {pkgdesc}{NC}");
 
-        // 2. Single-pass stream extraction
-        print_info("Streaming package payload (zero-disk-copy multi-core engine)...");
-        let pkgdir = temp_dir.join("pkgdir");
-        fs::create_dir_all(&pkgdir).unwrap();
-        extractor::stream_decompress_payload(&self.config.input_deb, &members.data_member, &pkgdir);
+        // Await payload stream decompression
+        data_handle.join().expect("Payload stream decompression failed");
 
         // 3. Rapid in-memory analysis
         print_step("Running rapid auto-remediation analysis in memory...");
@@ -140,12 +151,13 @@ impl ConversionOrchestrator {
             launcher_file.as_ref().map(|f| build_dir.join(f)).as_deref(),
             scan.license_file_rel.as_deref(),
             &scan.conflicting_libs,
+            &scan.sandbox_binaries,
         );
 
         // 7. Post-conversion runtime compatibility verification
         if !self.config.skip_verify {
             print_step("Verifying converted application runtime compatibility...");
-            let report = verifier::verify_converted_package(&pkgdir, &pkgname, &scan.app_dir);
+            let report = verifier::verify_converted_package(&pkgdir, &pkgname, &scan.app_dir, &scan.sandbox_binaries);
             verifier::print_verification_summary(&report);
         }
 
@@ -163,12 +175,13 @@ impl ConversionOrchestrator {
             install_script: if install_script_content.is_empty() { None } else { Some(&install_script_content) },
         };
 
+        let _ = fs::create_dir_all(&self.config.dest_dir);
         let final_pkgbuild = self.config.dest_dir.join(format!("PKGBUILD.{pkgname}"));
         packager::write_reproducible_pkgbuild(&final_pkgbuild, &meta, &deb_name, launcher_file.as_deref());
 
-        let built_pkg = packager::assemble_direct_package(&pkgdir, &build_dir, &meta);
-        let final_pkg = self.config.dest_dir.join(built_pkg.file_name().unwrap());
-        let _ = fs::copy(&built_pkg, &final_pkg);
+        let out_pkg_name = format!("{}-{}-{}-{}.pkg.tar.zst", pkgname, pkgver, pkgrel, pkgarch);
+        let final_pkg = self.config.dest_dir.join(out_pkg_name);
+        packager::assemble_direct_package(&pkgdir, &final_pkg, &meta);
 
         let elapsed = start_total.elapsed();
         print_success(&format!("Build complete in {BOLD}{:.2}s{NC}!", elapsed.as_secs_f64()));
