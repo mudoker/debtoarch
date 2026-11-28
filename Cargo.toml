@@ -1,0 +1,9 @@
+[package]
+name = "debtoarch"
+version = "2.2.0"
+edition = "2021"
+authors = ["mudoker <huuquoc7603@gmail.com>"]
+description = "Fast, self-remediating Debian to Arch Linux package converter"
+license = "MIT"
+
+[dependencies]

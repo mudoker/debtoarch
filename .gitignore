@@ -1,15 +1,12 @@
+# Rust build output
+/target/
+
 # Build & packaging artifacts
 *.pkg.tar.zst
 *.pkg.tar.xz
 *.pkg.tar.gz
 *.pkg.tar
 *.deb
-
-# Temporary makepkg / debtoarch directories
-/build/
-/src/
-/pkg/
-*.part
 
 # Editors & OS
 .DS_Store
