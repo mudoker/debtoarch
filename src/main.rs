@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-const VERSION: &str = "2.3.0";
+const VERSION: &str = "2.3.1";
 
 // Terminal styling
 const RED: &str = "\x1b[0;31m";
@@ -387,21 +387,87 @@ fn sanitize_maintainer_script(script_path: &Path) -> Option<String> {
     }
 }
 
-fn get_dir_size(path: &Path) -> u64 {
-    let mut total = 0;
-    if let Ok(entries) = fs::read_dir(path) {
+struct ScanResult {
+    file_list: Vec<String>,
+    total_size: u64,
+    has_multiarch: bool,
+    has_usr_local: bool,
+    has_systemd: bool,
+    has_udev: bool,
+    is_electron: bool,
+    has_sandbox: bool,
+    is_qt: bool,
+    bundled_sonames: HashSet<String>,
+    conflicting_libs: Vec<String>,
+    app_dir: String,
+    license_file_rel: Option<String>,
+    candidate_binaries: Vec<PathBuf>,
+}
+
+fn scan_pkgdir(base: &Path, dir: &Path, res: &mut ScanResult) {
+    if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
-            let p = entry.path();
-            if let Ok(meta) = p.symlink_metadata() {
+            let path = entry.path();
+            if let Ok(meta) = path.symlink_metadata() {
                 if meta.is_dir() {
-                    total += get_dir_size(&p);
+                    scan_pkgdir(base, &path, res);
                 } else {
-                    total += meta.len();
+                    if !meta.file_type().is_symlink() {
+                        res.total_size += meta.len();
+                    }
+                    if let Ok(rel) = path.strip_prefix(base) {
+                        let path_str = rel.to_string_lossy().to_string();
+                        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+
+                        if path_str.contains("-linux-gnu") { res.has_multiarch = true; }
+                        if path_str.starts_with("usr/local/") {
+                            res.has_usr_local = true;
+                            if res.app_dir.is_empty() {
+                                let parts: Vec<&str> = path_str.split('/').collect();
+                                if parts.len() > 2 { res.app_dir = parts[2].to_string(); }
+                            }
+                        } else if path_str.starts_with("opt/") && res.app_dir.is_empty() {
+                            let parts: Vec<&str> = path_str.split('/').collect();
+                            if parts.len() > 1 { res.app_dir = parts[1].to_string(); }
+                        }
+
+                        if path_str.contains("systemd/system") { res.has_systemd = true; }
+                        if path_str.contains("udev/rules.d") { res.has_udev = true; }
+                        if name.ends_with(".asar") || name == "resources" { res.is_electron = true; }
+                        if name.ends_with("sandbox") { res.has_sandbox = true; }
+                        if name.starts_with("libQt") || name == "QtWebEngineProcess" { res.is_qt = true; }
+
+                        if name.contains(".so") {
+                            res.bundled_sonames.insert(name.to_string());
+                        }
+
+                        if res.license_file_rel.is_none() {
+                            let lower = name.to_lowercase();
+                            if lower.contains("copyright") || lower.contains("license") || lower.contains("eula") {
+                                res.license_file_rel = Some(path_str.clone());
+                            }
+                        }
+
+                        for bad in &["libgnutls.so", "libnghttp2.so", "libbrotlidec.so", "libbrotlicommon.so"] {
+                            if name.starts_with(bad) && !res.conflicting_libs.contains(&bad.to_string()) {
+                                res.conflicting_libs.push(bad.to_string());
+                            }
+                        }
+
+                        if (path_str.starts_with("usr/bin/") || path_str.starts_with("opt/") || path_str.starts_with("usr/local/"))
+                            && !name.contains('.') && !name.is_empty() && res.candidate_binaries.len() < 3 {
+                            use std::os::unix::fs::PermissionsExt;
+                            if meta.permissions().mode() & 0o111 != 0 {
+                                res.candidate_binaries.push(path);
+                            }
+                        }
+
+                        res.file_list.push(path_str);
+                    }
                 }
             }
         }
     }
-    total
 }
 
 fn main() {
@@ -524,79 +590,57 @@ fn main() {
     println!("  {DIM}• Architecture: {BOLD}{pkgarch}{NC}");
     println!("  {DIM}• Description:  {pkgdesc}{NC}");
 
-    // 3. ZERO-DOUBLE UNPACK: Stream data.tar file listing directly (lightning fast)
-    let list_cmd = format!(
-        "ar p \"{}\" \"{}\" | bsdtar -tf -",
-        config.input_deb.display(),
-        data_member
-    );
-    let listing_output = Command::new("sh")
-        .arg("-c")
-        .arg(&list_cmd)
-        .output()
-        .expect("Failed to stream data.tar listing");
+    // 3. ZERO-COPY SINGLE-PASS PIPELINE:
+    // Extract payload ONCE directly into pkgdir using multi-threaded stream decompression
+    print_info("Streaming package payload (zero-disk-copy multi-core engine)...");
+    let pkgdir = temp_dir.join("pkgdir");
+    fs::create_dir_all(&pkgdir).unwrap();
 
-    let file_listing = String::from_utf8_lossy(&listing_output.stdout);
-
-    print_step("Running rapid auto-remediation analysis...");
-    let mut has_multiarch = false;
-    let mut has_usr_local = false;
-    let mut has_systemd = false;
-    let mut has_udev = false;
-    let mut is_electron = false;
-    let mut has_sandbox = false;
-    let mut is_qt = false;
-    let mut bundled_sonames = HashSet::new();
-    let mut conflicting_libs = Vec::new();
-    let mut app_dir = String::new();
-    let mut license_file_rel = None;
-    let mut candidate_binaries = Vec::new();
-
-    for line in file_listing.lines() {
-        let path_str = line.trim().trim_start_matches("./");
-        let name = path_str.split('/').last().unwrap_or("");
-
-        if path_str.contains("-linux-gnu") { has_multiarch = true; }
-        if path_str.starts_with("usr/local/") {
-            has_usr_local = true;
-            if app_dir.is_empty() {
-                let parts: Vec<&str> = path_str.split('/').collect();
-                if parts.len() > 2 { app_dir = parts[2].to_string(); }
-            }
-        } else if path_str.starts_with("opt/") && app_dir.is_empty() {
-            let parts: Vec<&str> = path_str.split('/').collect();
-            if parts.len() > 1 { app_dir = parts[1].to_string(); }
-        }
-
-        if path_str.contains("/systemd/system") { has_systemd = true; }
-        if path_str.contains("/udev/rules.d") { has_udev = true; }
-        if name.ends_with(".asar") || name == "resources" { is_electron = true; }
-        if name.ends_with("sandbox") { has_sandbox = true; }
-        if name.starts_with("libQt") || name == "QtWebEngineProcess" { is_qt = true; }
-
-        if name.contains(".so") {
-            bundled_sonames.insert(name.to_string());
-        }
-
-        if license_file_rel.is_none() {
-            let lower = name.to_lowercase();
-            if lower.contains("copyright") || lower.contains("license") || lower.contains("eula") {
-                license_file_rel = Some(path_str.to_string());
-            }
-        }
-
-        for bad in &["libgnutls.so", "libnghttp2.so", "libbrotlidec.so", "libbrotlicommon.so"] {
-            if name.starts_with(bad) && !conflicting_libs.contains(&bad.to_string()) {
-                conflicting_libs.push(bad.to_string());
-            }
-        }
-
-        // Identify primary binaries for fast selective ELF extraction
-        if (path_str.starts_with("usr/bin/") || path_str.starts_with("opt/") || path_str.starts_with("usr/local/"))
-            && !name.contains('.') && !name.is_empty() && candidate_binaries.len() < 3 {
-            candidate_binaries.push(path_str.to_string());
-        }
+    let decompress_pipe = if data_member.ends_with(".xz") {
+        format!("ar p \"{}\" \"{}\" | xz -d -T0 | bsdtar -xf - -C \"{}\"", config.input_deb.display(), data_member, pkgdir.display())
+    } else if data_member.ends_with(".zst") {
+        format!("ar p \"{}\" \"{}\" | zstd -d -c -T0 | bsdtar -xf - -C \"{}\"", config.input_deb.display(), data_member, pkgdir.display())
+    } else if data_member.ends_with(".gz") {
+        format!("ar p \"{}\" \"{}\" | gzip -d | bsdtar -xf - -C \"{}\"", config.input_deb.display(), data_member, pkgdir.display())
+    } else {
+        format!("ar p \"{}\" \"{}\" | bsdtar -xf - -C \"{}\"", config.input_deb.display(), data_member, pkgdir.display())
+    };
+    let status = Command::new("sh").arg("-c").arg(&decompress_pipe).status();
+    if !status.map(|s| s.success()).unwrap_or(false) {
+        print_error("Failed to stream decompress package data.");
+        std::process::exit(1);
     }
+
+    print_step("Running rapid auto-remediation analysis in memory...");
+    let mut scan_res = ScanResult {
+        file_list: Vec::new(),
+        total_size: 0,
+        has_multiarch: false,
+        has_usr_local: false,
+        has_systemd: false,
+        has_udev: false,
+        is_electron: false,
+        has_sandbox: false,
+        is_qt: false,
+        bundled_sonames: HashSet::new(),
+        conflicting_libs: Vec::new(),
+        app_dir: String::new(),
+        license_file_rel: None,
+        candidate_binaries: Vec::new(),
+    };
+    scan_pkgdir(&pkgdir, &pkgdir, &mut scan_res);
+
+    let has_usr_local = scan_res.has_usr_local;
+    let has_multiarch = scan_res.has_multiarch;
+    let has_systemd = scan_res.has_systemd;
+    let has_udev = scan_res.has_udev;
+    let is_electron = scan_res.is_electron;
+    let has_sandbox = scan_res.has_sandbox;
+    let is_qt = scan_res.is_qt;
+    let app_dir = scan_res.app_dir;
+    let license_file_rel = scan_res.license_file_rel;
+    let conflicting_libs = scan_res.conflicting_libs;
+    let bundled_sonames = scan_res.bundled_sonames;
 
     if has_usr_local { print_remedy("Detected /usr/local layout; will relocate to /opt"); }
     if has_multiarch { print_remedy("Detected Debian multiarch paths; will normalize to /usr/lib"); }
@@ -609,7 +653,7 @@ fn main() {
     for bad in &conflicting_libs { print_remedy(&format!("Quarantining conflicting bundled library: {bad}")); }
     if let Some(ref lic) = license_file_rel { print_remedy(&format!("Discovered package license/copyright: {lic}")); }
 
-    // Fast dependency resolution: Map Debian Depends + Selective ELF DT_NEEDED extraction
+    // Fast dependency resolution: Map Debian Depends + Direct ELF DT_NEEDED inspection
     let mut arch_deps = HashSet::new();
     for deb_dep in &parsed_ctrl.depends {
         if let Some(arch_pkg) = map_debian_dep_to_arch(deb_dep) {
@@ -617,22 +661,9 @@ fn main() {
         }
     }
 
-    // Selectively extract ONLY the candidate binary to verify any unmapped DT_NEEDED
-    let bin_sample_dir = temp_dir.join("bin_sample");
-    fs::create_dir_all(&bin_sample_dir).unwrap();
-    for candidate in &candidate_binaries {
-        let extract_bin_cmd = format!(
-            "ar p \"{}\" \"{}\" | bsdtar -xf - -C \"{}\" \"{}\"",
-            config.input_deb.display(),
-            data_member,
-            bin_sample_dir.display(),
-            candidate
-        );
-        let _ = Command::new("sh").arg("-c").arg(&extract_bin_cmd).status();
-
-        let extracted_bin = bin_sample_dir.join(candidate);
-        if extracted_bin.is_file() {
-            if let Ok(out) = Command::new("readelf").arg("-d").arg(&extracted_bin).output() {
+    for candidate_path in &scan_res.candidate_binaries {
+        if candidate_path.is_file() {
+            if let Ok(out) = Command::new("readelf").arg("-d").arg(candidate_path).output() {
                 if out.status.success() {
                     let stdout = String::from_utf8_lossy(&out.stdout);
                     for line in stdout.lines() {
@@ -654,7 +685,7 @@ fn main() {
         }
     }
 
-    if file_listing.contains("usr/share/icons") { arch_deps.insert("hicolor-icon-theme"); }
+    if scan_res.file_list.iter().any(|f| f.contains("usr/share/icons")) { arch_deps.insert("hicolor-icon-theme"); }
     if arch_deps.is_empty() { arch_deps.insert("glibc"); }
 
     let mut deps_list: Vec<&str> = arch_deps.into_iter().collect();
@@ -915,25 +946,7 @@ fn main() {
             }
         }
     } else {
-        print_info("Streaming package payload (zero-disk-copy multi-core engine)...");
-        let pkgdir = temp_dir.join("pkgdir");
-        fs::create_dir_all(&pkgdir).unwrap();
-
-        let decompress_pipe = if data_member.ends_with(".xz") {
-            format!("ar p \"{}\" \"{}\" | xz -d -T0 | bsdtar -xf - -C \"{}\"", config.input_deb.display(), data_member, pkgdir.display())
-        } else if data_member.ends_with(".zst") {
-            format!("ar p \"{}\" \"{}\" | zstd -d -c -T0 | bsdtar -xf - -C \"{}\"", config.input_deb.display(), data_member, pkgdir.display())
-        } else if data_member.ends_with(".gz") {
-            format!("ar p \"{}\" \"{}\" | gzip -d | bsdtar -xf - -C \"{}\"", config.input_deb.display(), data_member, pkgdir.display())
-        } else {
-            format!("ar p \"{}\" \"{}\" | bsdtar -xf - -C \"{}\"", config.input_deb.display(), data_member, pkgdir.display())
-        };
-        let status = Command::new("sh").arg("-c").arg(&decompress_pipe).status();
-        if !status.map(|s| s.success()).unwrap_or(false) {
-            print_error("Failed to stream decompress package data.");
-            std::process::exit(1);
-        }
-
+        print_step("Applying in-place auto-remediations to package filesystem...");
         // Apply in-place remediations
         let remediation_cmd = format!(
             r#"
@@ -968,11 +981,11 @@ fn main() {
                 cp -a "${{pkgdir}}/lib/udev/rules.d/." "${{pkgdir}}/usr/lib/udev/rules.d/" 2>/dev/null || true
                 rm -rf "${{pkgdir}}/lib/udev/rules.d"
             fi
-            find "${{pkgdir}}" -name "*sandbox" -type f -exec chmod 4755 {{}} + 2>/dev/null || true
+            find "${{pkgdir}}" -name "*sandbox" -type f ! -type l -exec chmod 4755 {{}} + 2>/dev/null || true
             find "${{pkgdir}}" -type d -exec chmod 755 {{}} + 2>/dev/null || true
-            find "${{pkgdir}}" -type f -exec chmod u+rw,go+r {{}} + 2>/dev/null || true
-            [ -d "${{pkgdir}}/usr/bin" ] && find "${{pkgdir}}/usr/bin" -type f -exec chmod 755 {{}} + 2>/dev/null || true
-            [ -d "${{pkgdir}}/opt" ] && find "${{pkgdir}}/opt" -type f -executable -exec chmod 755 {{}} + 2>/dev/null || true
+            find "${{pkgdir}}" -type f ! -type l -exec chmod u+rw,go+r {{}} + 2>/dev/null || true
+            [ -d "${{pkgdir}}/usr/bin" ] && find "${{pkgdir}}/usr/bin" -type f ! -type l -exec chmod 755 {{}} + 2>/dev/null || true
+            [ -d "${{pkgdir}}/opt" ] && find "${{pkgdir}}/opt" -type f ! -type l -executable -exec chmod 755 {{}} + 2>/dev/null || true
             "#,
             pkgdir.display()
         );
@@ -986,6 +999,7 @@ fn main() {
             let src_script = build_dir.join(l_script);
             let target_bin = pkgdir.join("usr/bin").join(&pkgname);
             let _ = fs::create_dir_all(pkgdir.join("usr/bin"));
+            let _ = fs::remove_file(&target_bin);
             let _ = fs::copy(&src_script, &target_bin);
             let _ = Command::new("chmod").arg("755").arg(&target_bin).status();
             if pkgname != app_dir && !app_dir.is_empty() {
@@ -1013,7 +1027,7 @@ fn main() {
             }
         }
 
-        let installed_size = get_dir_size(&pkgdir);
+        let installed_size = scan_res.total_size;
         let build_epoch = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
