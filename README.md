@@ -27,11 +27,11 @@ If you are running **Arch Linux**, **Manjaro**, or **EndeavourOS** and need to i
 
 *Threshold benchmark methodology: `debtoarch` sets the completion threshold; if `debtap` exceeds $5\times$ to $20\times$ this duration, `debtoarch` decisively wins without unnecessary waiting.*
 
-| Target Package | Payload Size | `debtoarch` (Rust) | `debtap` (Bash) | Speed Advantage | Result |
+| Target Package | Payload Size | `debtoarch` (v2.3.0) | `debtap` (Bash) | Speed Advantage | Result |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **twintaillauncher** | ~23 MB | **0.39s** | 8.11s | **~21x faster** | ⚡ Instantaneous |
-| **claude-desktop** | ~650 MB | **15.79s** | 76.95s (1m 17s) | **~5x faster** | 🚀 5x Acceleration |
-| **webull-desktop** | ~1.47 GB | **5.61s** | *Timed out (>3m)* | **>30x faster** | 🏆 Decisive Victory |
+| **twintaillauncher** | ~23 MB | **0.20s** | 8.11s | **~40x faster** | ⚡ Instantaneous |
+| **claude-desktop** | ~650 MB | **2.98s** | 76.95s (1m 17s) | **~26x faster** | 🚀 Blazing Fast |
+| **webull-desktop** | ~1.47 GB | **7.34s** | *Timed out (>3m)* | **>30x faster** | 🏆 Decisive Victory |
 
 ---
 
