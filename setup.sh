@@ -61,6 +61,12 @@ else
     PKG_MGR=""
 fi
 
+# Detect existing Rust toolchain (handles rustup or package manager)
+HAS_RUST=false
+if command -v rustc &>/dev/null && command -v cargo &>/dev/null; then
+    HAS_RUST=true
+fi
+
 REQUIRED_PACKAGES=(
     "base-devel"  # Core build toolchain: makepkg, fakeroot, patch, make, gcc
     "binutils"    # Binary inspection: readelf, ar, objdump
@@ -68,14 +74,16 @@ REQUIRED_PACKAGES=(
     "file"        # File MIME and ELF classification
     "xz"          # Multi-core xz decompressor (xz -T0)
     "zstd"        # Fast multi-core zstandard compression
-    "rust"        # Rust compiler
-    "cargo"       # Cargo build system
 )
+
+if [ "$HAS_RUST" = false ]; then
+    REQUIRED_PACKAGES+=("rust" "cargo")
+fi
 
 MISSING_PACKAGES=()
 if [ -n "$PKG_MGR" ]; then
     for pkg in "${REQUIRED_PACKAGES[@]}"; do
-        if ! pacman -Qi "$pkg" &>/dev/null; then
+        if ! pacman -Qi "$pkg" &>/dev/null && ! pacman -Qg "$pkg" &>/dev/null; then
             MISSING_PACKAGES+=("$pkg")
         fi
     done
@@ -126,16 +134,17 @@ else
     cp -f "$SCRIPT_DIR/target/release/debtoarch" "$TARGET_BIN"
     chmod 755 "$TARGET_BIN"
 
-    # Verify PATH
+    # Verify and configure PATH
     if [[ ":$PATH:" != *":$TARGET_DIR:"* ]]; then
-        echo -e "\n${YELLOW}==============================================================${NC}"
-        echo -e "${YELLOW}Notice:${NC} ${BOLD}${TARGET_DIR}${NC} is not currently in your ${BOLD}\$PATH${NC}."
-        echo -e "To make ${BOLD}debtoarch${NC} available globally, add this to your shell config:"
-        echo -e "  ${CYAN}export PATH=\"\$HOME/.local/bin:\$PATH\"${NC}"
-        echo -e "For Bash:  ${DIM}echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc${NC}"
-        echo -e "For Zsh:   ${DIM}echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc${NC}"
-        echo -e "For Fish:  ${DIM}fish_add_path ~/.local/bin${NC}"
-        echo -e "${YELLOW}==============================================================${NC}\n"
+        if [ -f "$HOME/.bashrc" ] && ! grep -q '\.local/bin' "$HOME/.bashrc"; then
+            echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.bashrc"
+            echo -e "  ${GREEN}✓${NC} Automatically configured ~/.bashrc with ${TARGET_DIR}"
+        fi
+        if [ -f "$HOME/.zshrc" ] && ! grep -q '\.local/bin' "$HOME/.zshrc"; then
+            echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.zshrc"
+            echo -e "  ${GREEN}✓${NC} Automatically configured ~/.zshrc with ${TARGET_DIR}"
+        fi
+        export PATH="$TARGET_DIR:$PATH"
     fi
 fi
 
