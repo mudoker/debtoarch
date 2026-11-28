@@ -14,6 +14,7 @@ pub struct ScanResult {
     pub has_udev: bool,
     pub is_electron: bool,
     pub has_sandbox: bool,
+    pub sandbox_binaries: Vec<PathBuf>,
     pub is_qt: bool,
     pub bundled_sonames: HashSet<String>,
     pub conflicting_libs: Vec<String>,
@@ -33,6 +34,7 @@ impl ScanResult {
             has_udev: false,
             is_electron: false,
             has_sandbox: false,
+            sandbox_binaries: Vec::new(),
             is_qt: false,
             bundled_sonames: HashSet::new(),
             conflicting_libs: Vec::new(),
@@ -73,7 +75,10 @@ pub fn scan_pkgdir(base: &Path, dir: &Path, res: &mut ScanResult) {
                         if path_str.contains("systemd/system") { res.has_systemd = true; }
                         if path_str.contains("udev/rules.d") { res.has_udev = true; }
                         if name.ends_with(".asar") || name == "resources" { res.is_electron = true; }
-                        if name.ends_with("sandbox") { res.has_sandbox = true; }
+                        if name.ends_with("sandbox") {
+                            res.has_sandbox = true;
+                            res.sandbox_binaries.push(path.clone());
+                        }
                         if name.starts_with("libQt") || name == "QtWebEngineProcess" { res.is_qt = true; }
 
                         if name.contains(".so") {

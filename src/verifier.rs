@@ -1,7 +1,7 @@
 // Post-conversion application compatibility & runtime verification
 
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use crate::terminal::*;
 
@@ -13,7 +13,12 @@ pub struct VerificationReport {
     pub warnings: Vec<String>,
 }
 
-pub fn verify_converted_package(pkgdir: &Path, pkgname: &str, app_dir: &str) -> VerificationReport {
+pub fn verify_converted_package(
+    pkgdir: &Path,
+    pkgname: &str,
+    app_dir: &str,
+    sandbox_binaries: &[PathBuf],
+) -> VerificationReport {
     let mut executable_count = 0;
     let mut missing_libraries = Vec::new();
     let mut warnings = Vec::new();
@@ -73,17 +78,11 @@ pub fn verify_converted_package(pkgdir: &Path, pkgname: &str, app_dir: &str) -> 
         }
     }
 
-    // Verify SUID sandbox permission
-    let check_sandbox_script = format!(
-        "find \"{}\" -name \"*sandbox\" -type f ! -perm -4000 2>/dev/null",
-        pkgdir.display()
-    );
-    if let Ok(out) = Command::new("sh").arg("-c").arg(&check_sandbox_script).output() {
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        for line in stdout.lines() {
-            let trimmed = line.trim();
-            if !trimmed.is_empty() {
-                warnings.push(format!("Sandbox binary missing SUID bit (4755): {trimmed}"));
+    // Verify SUID sandbox permissions directly in native Rust
+    for sb in sandbox_binaries {
+        if let Ok(meta) = sb.metadata() {
+            if meta.permissions().mode() & 0o4000 == 0 {
+                warnings.push(format!("Sandbox binary missing SUID bit (4755): {}", sb.display()));
             }
         }
     }

@@ -2,13 +2,11 @@
 
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::Path;
-use std::process::Command;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 
 pub fn sanitize_maintainer_script(script_path: &Path) -> Option<String> {
-    if !script_path.is_file() {
-        return None;
-    }
+    if !script_path.is_file() { return None; }
     let content = fs::read_to_string(script_path).ok()?;
     let mut cleaned_lines = Vec::new();
     for line in content.lines() {
@@ -25,11 +23,7 @@ pub fn sanitize_maintainer_script(script_path: &Path) -> Option<String> {
         }
         cleaned_lines.push(line);
     }
-    if cleaned_lines.is_empty() {
-        None
-    } else {
-        Some(cleaned_lines.join("\n"))
-    }
+    if cleaned_lines.is_empty() { None } else { Some(cleaned_lines.join("\n")) }
 }
 
 pub fn create_launcher_script(
@@ -75,8 +69,19 @@ pub fn create_launcher_script(
     writeln!(f, "    exit 1").unwrap();
     writeln!(f, "fi").unwrap();
 
-    let _ = Command::new("chmod").arg("+x").arg(&path).status();
+    let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o755));
     name
+}
+
+fn move_dir_contents(src: &Path, dst: &Path) {
+    if !src.is_dir() { return; }
+    let _ = fs::create_dir_all(dst);
+    if let Ok(entries) = fs::read_dir(src) {
+        for entry in entries.flatten() {
+            let _ = fs::rename(entry.path(), dst.join(entry.file_name()));
+        }
+    }
+    let _ = fs::remove_dir_all(src);
 }
 
 pub fn apply_filesystem_remediations(
@@ -86,52 +91,45 @@ pub fn apply_filesystem_remediations(
     launcher_file: Option<&Path>,
     license_file_rel: Option<&str>,
     conflicting_libs: &[String],
+    sandbox_binaries: &[PathBuf],
 ) {
-    let script = format!(
-        r#"
-        pkgdir="{}"
-        if [ -d "${{pkgdir}}/usr/local" ]; then
-            mkdir -p "${{pkgdir}}/opt"
-            mv "${{pkgdir}}/usr/local/"* "${{pkgdir}}/opt/" 2>/dev/null || true
-            rm -rf "${{pkgdir}}/usr/local"
-        fi
-        find "${{pkgdir}}/usr/lib" -maxdepth 2 -type d -name "*-linux-gnu*" 2>/dev/null -exec sh -c 'mv "$0"/* "$0"/.. 2>/dev/null; rmdir "$0" 2>/dev/null' {{}} \; || true
-        for dir in sbin usr/sbin games usr/games; do
-            if [ -d "${{pkgdir}}/$dir" ]; then
-                mkdir -p "${{pkgdir}}/usr/bin"
-                cp -a "${{pkgdir}}/$dir/." "${{pkgdir}}/usr/bin/" 2>/dev/null || true
-                rm -rf "${{pkgdir}}/$dir"
-            fi
-        done
-        for dir in lib lib64 usr/lib64; do
-            if [ -d "${{pkgdir}}/$dir" ]; then
-                mkdir -p "${{pkgdir}}/usr/lib"
-                cp -a "${{pkgdir}}/$dir/." "${{pkgdir}}/usr/lib/" 2>/dev/null || true
-                rm -rf "${{pkgdir}}/$dir"
-            fi
-        done
-        if [ -d "${{pkgdir}}/lib/systemd/system" ]; then
-            mkdir -p "${{pkgdir}}/usr/lib/systemd/system"
-            cp -a "${{pkgdir}}/lib/systemd/system/." "${{pkgdir}}/usr/lib/systemd/system/" 2>/dev/null || true
-            rm -rf "${{pkgdir}}/lib/systemd/system"
-        fi
-        if [ -d "${{pkgdir}}/lib/udev/rules.d" ]; then
-            mkdir -p "${{pkgdir}}/usr/lib/udev/rules.d"
-            cp -a "${{pkgdir}}/lib/udev/rules.d/." "${{pkgdir}}/usr/lib/udev/rules.d/" 2>/dev/null || true
-            rm -rf "${{pkgdir}}/lib/udev/rules.d"
-        fi
-        find "${{pkgdir}}" -name "*sandbox" -type f ! -type l -exec chmod 4755 {{}} + 2>/dev/null || true
-        find "${{pkgdir}}" -type d -exec chmod 755 {{}} + 2>/dev/null || true
-        find "${{pkgdir}}" -type f ! -type l -exec chmod u+rw,go+r {{}} + 2>/dev/null || true
-        [ -d "${{pkgdir}}/usr/bin" ] && find "${{pkgdir}}/usr/bin" -type f ! -type l -exec chmod 755 {{}} + 2>/dev/null || true
-        [ -d "${{pkgdir}}/opt" ] && find "${{pkgdir}}/opt" -type f ! -type l -executable -exec chmod 755 {{}} + 2>/dev/null || true
-        "#,
-        pkgdir.display()
-    );
-    let _ = Command::new("sh").arg("-c").arg(&script).status();
+    for sb in sandbox_binaries {
+        let _ = fs::set_permissions(sb, fs::Permissions::from_mode(0o4755));
+    }
 
-    for bad in conflicting_libs {
-        let _ = Command::new("sh").arg("-c").arg(format!("rm -f \"{}/opt/{}/{bad}\"* 2>/dev/null", pkgdir.display(), app_dir)).status();
+    move_dir_contents(&pkgdir.join("usr/local"), &pkgdir.join("opt"));
+
+    let usr_lib = pkgdir.join("usr/lib");
+    if let Ok(entries) = fs::read_dir(&usr_lib) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() && entry.file_name().to_string_lossy().contains("-linux-gnu") {
+                move_dir_contents(&p, &usr_lib);
+            }
+        }
+    }
+
+    for d in &["sbin", "usr/sbin", "games", "usr/games"] {
+        move_dir_contents(&pkgdir.join(d), &pkgdir.join("usr/bin"));
+    }
+    for d in &["lib", "lib64", "usr/lib64"] {
+        move_dir_contents(&pkgdir.join(d), &pkgdir.join("usr/lib"));
+    }
+    move_dir_contents(&pkgdir.join("lib/systemd/system"), &pkgdir.join("usr/lib/systemd/system"));
+    let _ = fs::remove_dir_all(pkgdir.join("lib/systemd"));
+    move_dir_contents(&pkgdir.join("lib/udev/rules.d"), &pkgdir.join("usr/lib/udev/rules.d"));
+    let _ = fs::remove_dir_all(pkgdir.join("lib/udev"));
+
+    let opt_app = pkgdir.join("opt").join(app_dir);
+    if opt_app.is_dir() {
+        if let Ok(entries) = fs::read_dir(&opt_app) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if conflicting_libs.iter().any(|bad| name.starts_with(bad)) {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
     }
 
     if let Some(src_launcher) = launcher_file {
@@ -139,7 +137,7 @@ pub fn apply_filesystem_remediations(
         let _ = fs::create_dir_all(pkgdir.join("usr/bin"));
         let _ = fs::remove_file(&target_bin);
         let _ = fs::copy(src_launcher, &target_bin);
-        let _ = Command::new("chmod").arg("755").arg(&target_bin).status();
+        let _ = fs::set_permissions(&target_bin, fs::Permissions::from_mode(0o755));
 
         if pkgname != app_dir && !app_dir.is_empty() {
             let symlink_bin = pkgdir.join("usr/bin").join(app_dir);
@@ -147,16 +145,37 @@ pub fn apply_filesystem_remediations(
             let _ = std::os::unix::fs::symlink(pkgname, &symlink_bin);
         }
 
-        let df_fix = format!(
-            r#"
-            if [ -d "{}/usr/share/applications" ]; then
-                sed -i -E 's|^Exec=/usr/local/[^ ]+|Exec={pkgname}|g; s|^Exec=/opt/[^/]+/[^ ]+|Exec={pkgname}|g; s|^Exec=/bin/|Exec=/usr/bin/|g; s|^Exec=/usr/sbin/|Exec=/usr/bin/|g' "{}/usr/share/applications/"*.desktop 2>/dev/null || true
-            fi
-            "#,
-            pkgdir.display(),
-            pkgdir.display()
-        );
-        let _ = Command::new("sh").arg("-c").arg(&df_fix).status();
+        let app_dir_path = pkgdir.join("usr/share/applications");
+        if let Ok(entries) = fs::read_dir(&app_dir_path) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.extension().map(|e| e == "desktop").unwrap_or(false) {
+                    if let Ok(content) = fs::read_to_string(&p) {
+                        let mut new_lines = Vec::new();
+                        for line in content.lines() {
+                            if line.starts_with("Exec=") {
+                                let rest = &line[5..];
+                                let parts: Vec<&str> = rest.split_whitespace().collect();
+                                if let Some(&first) = parts.first() {
+                                    let bname = Path::new(first).file_name().and_then(|n| n.to_str()).unwrap_or(pkgname);
+                                    let new_exec = if first.starts_with("/usr/local/") || first.starts_with("/opt/") {
+                                        format!("Exec={pkgname} {}", parts[1..].join(" "))
+                                    } else if first.starts_with("/bin/") || first.starts_with("/usr/sbin/") {
+                                        format!("Exec=/usr/bin/{bname} {}", parts[1..].join(" "))
+                                    } else {
+                                        line.to_string()
+                                    };
+                                    new_lines.push(new_exec.trim_end().to_string());
+                                    continue;
+                                }
+                            }
+                            new_lines.push(line.to_string());
+                        }
+                        let _ = fs::write(&p, new_lines.join("\n") + "\n");
+                    }
+                }
+            }
+        }
     }
 
     if let Some(lic_rel) = license_file_rel {
