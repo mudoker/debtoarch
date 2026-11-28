@@ -1,100 +1,122 @@
 # debtoarch 📦⚡
 
-> A modern, zero-database Debian (`.deb`) to Arch Linux (`.pkg.tar.zst`) package converter and auto-remediator.
-
-`debtoarch` takes the best concepts from `debtap` (ELF soname dependency inspection, permission fixes, licensing discovery) and modernizes them with **zero database setup**, **automatic remediation of Debian/Arch mismatches**, **Wayland/XWayland display fixes**, and **direct integration with `paru` / `yay`**.
+> High-performance Debian (`.deb`) to native Arch Linux (`.pkg.tar.zst`) converter & auto-remediation engine, written in Rust.
 
 ---
 
-## ✨ Features
+## 🏗️ Architecture & Pipeline
 
-- **⚡ Zero Setup**: Unlike `debtap` which requires syncing 50–100MB databases (`debtap -u`), `debtoarch` works out of the box using native C tools (`bsdtar`, `readelf`, `makepkg`).
-- **🔍 Deep ELF Soname Inspection**: Reads `DT_NEEDED` records in binaries to dynamically detect real Arch package dependencies (`glibc`, `nss`, `alsa-lib`, `libglvnd`, etc.).
-- **🛡️ Bundled Library Isolation**: Detects libraries bundled inside the `.deb` and excludes them from the required system dependencies, preventing false-positive dependency failures (e.g. unmaintained AUR packages).
-- **🛠️ Automated Remediation**:
-  - **Multiarch Flattening**: Normalizes Debian `*-linux-gnu*` directory structures directly into standard Arch `/usr/lib/`.
-  - **Filesystem Normalization**: Moves non-standard `/usr/local/` bundles to `/opt/` and legacy `sbin`/`games` paths to `/usr/bin/`.
-  - **Library Conflict Sanitization**: Automatically quarantines bundled conflicting networking libraries (`libgnutls`, `libnghttp2`, `libbrotli`) to avoid ABI crashes with system `curl` and `glibc`.
-  - **Electron SUID Fix**: Automatically detects Chromium/Electron sandboxes and applies `chmod 4755` to prevent startup crashes.
-  - **Wayland / XWayland Auto-Tuning**: Auto-configures Ozone Wayland flags for Electron apps, and applies `QT_QPA_PLATFORM=xcb` fallback for Qt 5 apps missing Wayland plugins.
-  - **Desktop Integration**: Rewrites `.desktop` `Exec=` lines to point to the normalized `/usr/bin/` wrapper and registers icons.
-- **🚀 One-Step Installation**: Auto-detects `paru` (or `yay`) to install built packages immediately with one command.
+```mermaid
+flowchart TD
+    A["📦 Input .deb Package"] --> B["⚡ debtoarch Engine (Rust)"]
+    
+    subgraph S1 ["1. Inspection & Extraction"]
+        B --> C1["bsdtar unpacks control & data archives"]
+        C1 --> C2["Parse control metadata & conffiles"]
+        C1 --> C3["readelf -d inspects ELF DT_NEEDED headers"]
+    end
+    
+    subgraph S2 ["2. Automated Remediation Engine"]
+        C2 & C3 --> R1["🌐 Multiarch: *-linux-gnu -> /usr/lib"]
+        C2 & C3 --> R2["🛡️ Conffiles: Deb configs -> backup=() array"]
+        C2 & C3 --> R3["📜 Maintainers: postinst/preinst -> .install hooks"]
+        C2 & C3 --> R4["🔍 Bundled Libs: Exclude internal .so files"]
+        C2 & C3 --> R5["🚫 Conflict Sanitizer: Quarantine bad gnutls/nghttp2"]
+        C2 & C3 --> R6["🔒 SUID Fix: chmod 4755 chrome-sandbox"]
+        C2 & C3 --> R7["🖥️ Wayland: Ozone flags & Qt 5 XCB fallback"]
+        C2 & C3 --> R8["📂 Paths: /usr/local -> /opt, sbin -> bin"]
+    end
+
+    subgraph S3 ["3. Packaging & Installation"]
+        R1 & R2 & R3 & R4 & R5 & R6 & R7 & R8 --> P1["Generate PKGBUILD & Smart Launcher"]
+        P1 --> P2["makepkg compiles .pkg.tar.zst"]
+        P2 --> P3["🚀 paru -U / yay -U direct installation"]
+    end
+```
 
 ---
 
-## 📥 Installation
+## ⚡ 1-Minute Quick Start
 
-Clone the repository and place the `debtoarch` binary in your `$PATH`:
+Run the automated setup script to install prerequisites and compile the native Rust binary:
 
 ```bash
 git clone https://github.com/mudoker/debtoarch.git
 cd debtoarch
-chmod +x debtoarch
-mkdir -p ~/.local/bin
-cp debtoarch ~/.local/bin/
+./setup.sh
 ```
-
-Make sure `~/.local/bin` is in your `$PATH` (usually present by default on Arch Linux).
-
-### Dependencies
-Ensure the following base tools are installed on your Arch system:
-```bash
-sudo pacman -S --needed base-devel binutils tar
-```
-*(Optional: `paru` or `yay` for automatic AUR package installation)*
 
 ---
 
-## 🚀 Usage
+## 📊 Feature Comparison: `debtoarch` vs. `debtap`
 
-### 1. Convert and prompt to install
+| Capability | `debtap` (AUR) | `debtoarch` (Rust) |
+| :--- | :---: | :---: |
+| **Engine** | 3,500 lines Bash | **Compiled Native Rust** ⚡ |
+| **External Database** | 50–100MB sync (`debtap -u`) | **Zero setup required** ✅ |
+| **Execution Time** | 30s – 2min (slow forks) | **< 2 seconds** 🚀 |
+| **Interactive Prompts** | Multiple questions | **Non-interactive / 1-click** 🤖 |
+| **Bundled Library Isolation** | ❌ False missing dependencies | ✅ **Isolates & excludes internal `.so`** |
+| **Config Protection (`backup=`)**| ⚠️ Partial | ✅ **Full `conffiles` translation** |
+| **Maintainer Scripts** | ⚠️ Fragile sed replacements | ✅ **Cleans debhelper $\to$ Arch `.install`** |
+| **Wayland / XWayland Tuning** | ❌ None | ✅ **Ozone flags & Qt XCB fallback** |
+| **SUID Sandbox Permission** | ❌ None (`4755` crashes) | ✅ **Auto `chmod 4755` on sandbox** |
+| **Direct Helper Integration** | ❌ Manual `pacman -U` only | ✅ **Direct `paru` / `yay` support** |
+
+---
+
+## 🛠️ Auto-Remediation Matrix
+
+| Remediation | Problem Solved |
+| :--- | :--- |
+| **Multiarch Flattening** | Resolves `usr/lib/x86_64-linux-gnu/` into Arch `/usr/lib/`. |
+| **Conffiles Protection** | Maps Debian config files to Arch `backup=(...)` to prevent overwriting user config. |
+| **Library Conflict Removal** | Quarantines outdated bundled `libgnutls` and `libnghttp2` to avoid `curl` symbol crashes. |
+| **Wayland Optimization** | Configures `--ozone-platform-hint=auto` for Electron; forces `xcb` for Qt apps missing Wayland plugins. |
+| **Sandbox Fix** | Restores `chmod 4755` on `chrome-sandbox` binaries to avoid startup aborts. |
+| **Filesystem Alignment** | Relocates `/usr/local/` bundles to `/opt/` and legacy `/sbin` / `/usr/games` to `/usr/bin/`. |
+
+---
+
+## 💻 CLI Usage & Examples
+
 ```bash
+# Convert and prompt to install with paru:
 debtoarch package.deb
-```
-Unpacks the package, runs auto-remediations, compiles the `.pkg.tar.zst`, and asks if you would like to install it with `paru` / `yay`.
 
-### 2. Convert and immediately install (`-i`)
-```bash
+# Convert and immediately install (-i):
 debtoarch -i package.deb
-```
 
-### 3. Convert only (no install prompt, custom output directory)
-```bash
+# Build package only, save to custom destination directory:
 debtoarch -n ~/Downloads/package.deb ~/packages
 ```
 
----
+### Options Reference
 
-## ⚙️ Command-Line Options
-
-```text
-Usage:
-  debtoarch [options] <deb-file-path> [destination-directory]
-
-Options:
-  -i, --install      Automatically install the built package via paru (or yay)
-  -n, --no-install   Build package only; do not prompt to install
-  -f, --force        Force rebuild and overwrite existing package
-  -h, --help         Show this help message
-  -v, --version      Display debtoarch version
-```
-
----
-
-## ⚖️ Comparison: `debtoarch` vs. `debtap`
-
-| Feature | `debtoarch` | `debtap` |
+| Flag | Long Flag | Description |
 | :--- | :--- | :--- |
-| **Database Sync** | ⚡ **None** (Instant, uses OS binaries) | ⏳ Requires `debtap -u` (50–100MB sync) |
-| **Workflow** | 🤖 **Non-interactive / 1-Command** | ❓ Prompts multiple interactive questions |
-| **Bundled Library Isolation** | ✅ **Yes** (Avoids fake dependency errors) | ❌ No |
-| **Multiarch Flattening** | ✅ **Automatic** | ⚠️ Partial |
-| **Wayland / XWayland Fixes** | ✅ **Automatic** | ❌ No |
-| **Electron Sandbox Fix** | ✅ **Automatic (`chmod 4755`)** | ❌ Manual |
-| **AUR Helper Integration** | ✅ **Direct `paru` / `yay` support** | ❌ Manual `pacman -U` only |
+| `-i` | `--install` | Automatically install the built package via `paru` (or `yay`) |
+| `-n` | `--no-install` | Build package only; do not prompt to install |
+| `-f` | `--force` | Force rebuild and overwrite existing package |
+| `-v` | `--version` | Display version information |
+| `-h` | `--help` | Display usage and help message |
+
+---
+
+## 📦 Required System Packages
+
+The `setup.sh` script installs these automatically:
+
+| Package | Purpose |
+| :--- | :--- |
+| `base-devel` | Core packaging toolchain (`makepkg`, `fakeroot`, `gcc`, `make`, `patch`) |
+| `binutils` | Binary inspection utilities (`readelf`, `objdump`, `ar`) |
+| `tar` | Archive manipulation (`bsdtar`, `tar`) |
+| `file` | MIME & ELF file format detection |
+| `rust` & `cargo` | Compiler for building `debtoarch` native binary |
 
 ---
 
 ## 📄 License
 
-[MIT](LICENSE) © [mudoker](https://github.com/mudoker)
+MIT © [mudoker](https://github.com/mudoker)
