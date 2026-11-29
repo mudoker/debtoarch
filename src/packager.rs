@@ -89,7 +89,7 @@ pub fn assemble_direct_package(
 
     print_info("Compressing native Arch package with multi-core zstd...");
     let pack_cmd = format!(
-        "tar --sort=name --owner=0 --group=0 --numeric-owner -C \"{}\" -cf - {} | zstd -f -1 -T0 -o \"{}\"",
+        "tar --sort=name --owner=0 --group=0 --numeric-owner -C \"{}\" -cf - {} | zstd -q -f -1 -T0 -o \"{}\"",
         pkgdir.display(),
         entries_arg,
         out_pkg_path.display()

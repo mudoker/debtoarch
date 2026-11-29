@@ -14,7 +14,7 @@ pub fn stream_decompress_payload(deb_path: &Path, data_member: &str, dest_pkgdir
         )
     } else if data_member.ends_with(".zst") {
         format!(
-            "ar p \"{}\" \"{}\" | zstd -d -c -T0 | bsdtar -xf - -C \"{}\"",
+            "ar p \"{}\" \"{}\" | zstd -q -d -c -T0 | bsdtar -xf - -C \"{}\"",
             deb_path.display(),
             data_member,
             dest_pkgdir.display()
