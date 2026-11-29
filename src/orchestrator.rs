@@ -4,17 +4,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::config::CliConfig;
-use crate::control;
-use crate::deb;
-use crate::extractor;
-use crate::installer;
-use crate::packager::{self, PackageMetadata};
-use crate::remediator;
-use crate::resolver;
-use crate::scanner::{self, ScanResult};
-use crate::terminal::*;
-use crate::verifier;
+use crate::{
+    config::CliConfig, control, deb, extractor, installer, launcher,
+    packager::{self, PackageMetadata}, remediator, resolver,
+    scanner::{self, ScanResult}, terminal::*, verifier,
+};
 
 pub struct ConversionOrchestrator {
     pub config: CliConfig,
@@ -96,6 +90,7 @@ impl ConversionOrchestrator {
         print_step("Running rapid auto-remediation analysis in memory...");
         let mut scan = ScanResult::new();
         scanner::scan_pkgdir(&pkgdir, &pkgdir, &mut scan);
+        scan.finalize_archetype();
 
         if scan.has_usr_local { print_remedy("Detected /usr/local layout; will relocate to /opt"); }
         if scan.has_multiarch { print_remedy("Detected Debian multiarch paths; will normalize to /usr/lib"); }
@@ -113,7 +108,8 @@ impl ConversionOrchestrator {
             &parsed_ctrl.depends,
             &scan.candidate_binaries,
             &scan.bundled_sonames,
-            &scan.file_list,
+            scan.has_icons,
+            scan.archetype,
         );
         let deps_str = dependencies.iter().map(|d| format!("'{d}'")).collect::<Vec<_>>().join(" ");
         println!("  {DIM}• Resolved native dependencies:{NC} {deps_str}");
@@ -137,7 +133,7 @@ impl ConversionOrchestrator {
         fs::create_dir_all(&build_dir).unwrap();
 
         let launcher_file = if !scan.bundled_sonames.is_empty() || scan.is_electron || scan.is_qt {
-            Some(remediator::create_launcher_script(&build_dir, &pkgname, &scan.app_dir, scan.is_electron, scan.is_qt))
+            Some(launcher::create_launcher_script(&build_dir, &pkgname, &scan.app_dir, scan.is_electron, scan.is_qt))
         } else {
             None
         };

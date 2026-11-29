@@ -1,10 +1,12 @@
 // debtoarch — High-Speed Debian to Arch Linux Package Converter
 
+mod archetype;
 mod config;
 mod control;
 mod deb;
 mod extractor;
 mod installer;
+mod launcher;
 mod orchestrator;
 mod packager;
 mod remediator;

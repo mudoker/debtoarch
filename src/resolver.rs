@@ -1,8 +1,9 @@
-// Native Arch dependency resolution and ELF DT_NEEDED header inspection
+// Native Arch dependency resolution and ELF header inspection
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process::Command;
+use crate::archetype::AppArchetype;
 
 pub fn map_debian_dep_to_arch(deb: &str) -> Option<&'static str> {
     match deb {
@@ -38,8 +39,7 @@ pub fn map_debian_dep_to_arch(deb: &str) -> Option<&'static str> {
         "libgbm1" => Some("mesa"),
         "libsecret-1-0" => Some("libsecret"),
         "libnotify4" => Some("libnotify"),
-        "libsystemd0" => Some("systemd-libs"),
-        "libudev1" => Some("systemd-libs"),
+        "libsystemd0" | "libudev1" => Some("systemd-libs"),
         _ => None,
     }
 }
@@ -78,8 +78,7 @@ pub fn map_soname_to_arch_package(so: &str) -> Option<&'static str> {
         "libgbm.so.1" => Some("mesa"),
         "libsecret-1.so.0" => Some("libsecret"),
         "libnotify.so.4" => Some("libnotify"),
-        "libGL.so.1" => Some("libglvnd"),
-        "libEGL.so.1" => Some("libglvnd"),
+        "libGL.so.1" | "libEGL.so.1" => Some("libglvnd"),
         "libsystemd.so.0" | "libudev.so.1" => Some("systemd-libs"),
         _ => None,
     }
@@ -89,14 +88,19 @@ pub fn resolve_dependencies(
     debian_depends: &[String],
     candidate_binaries: &[PathBuf],
     bundled_sonames: &HashSet<String>,
-    file_list: &[String],
+    has_icons: bool,
+    archetype: AppArchetype,
 ) -> Vec<String> {
-    let mut arch_deps = HashSet::new();
+    let mut arch_deps = HashSet::with_capacity(32);
 
     for deb_dep in debian_depends {
         if let Some(arch_pkg) = map_debian_dep_to_arch(deb_dep) {
             arch_deps.insert(arch_pkg.to_string());
         }
+    }
+
+    for dep in archetype.archetypal_dependencies() {
+        arch_deps.insert(dep.to_string());
     }
 
     for candidate_path in candidate_binaries {
@@ -123,7 +127,7 @@ pub fn resolve_dependencies(
         }
     }
 
-    if file_list.iter().any(|f| f.contains("usr/share/icons")) {
+    if has_icons {
         arch_deps.insert("hicolor-icon-theme".to_string());
     }
     if arch_deps.is_empty() {

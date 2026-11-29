@@ -1,9 +1,10 @@
-// Rapid in-memory directory scanner and classification
+// Rapid in-memory directory scanner and archetype classification
 
 use std::collections::HashSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use crate::archetype::AppArchetype;
 
 pub struct ScanResult {
     pub file_list: Vec<String>,
@@ -12,6 +13,7 @@ pub struct ScanResult {
     pub has_usr_local: bool,
     pub has_systemd: bool,
     pub has_udev: bool,
+    pub has_icons: bool,
     pub is_electron: bool,
     pub has_sandbox: bool,
     pub sandbox_binaries: Vec<PathBuf>,
@@ -21,26 +23,41 @@ pub struct ScanResult {
     pub app_dir: String,
     pub license_file_rel: Option<String>,
     pub candidate_binaries: Vec<PathBuf>,
+    pub archetype: AppArchetype,
 }
 
 impl ScanResult {
     pub fn new() -> Self {
         Self {
-            file_list: Vec::new(),
+            file_list: Vec::with_capacity(1024),
             total_size: 0,
             has_multiarch: false,
             has_usr_local: false,
             has_systemd: false,
             has_udev: false,
+            has_icons: false,
             is_electron: false,
             has_sandbox: false,
-            sandbox_binaries: Vec::new(),
+            sandbox_binaries: Vec::with_capacity(4),
             is_qt: false,
-            bundled_sonames: HashSet::new(),
-            conflicting_libs: Vec::new(),
+            bundled_sonames: HashSet::with_capacity(128),
+            conflicting_libs: Vec::with_capacity(4),
             app_dir: String::new(),
             license_file_rel: None,
-            candidate_binaries: Vec::new(),
+            candidate_binaries: Vec::with_capacity(8),
+            archetype: AppArchetype::StandardCli,
+        }
+    }
+
+    pub fn finalize_archetype(&mut self) {
+        if self.is_electron || self.has_sandbox {
+            self.archetype = AppArchetype::Electron;
+        } else if self.is_qt {
+            self.archetype = AppArchetype::QtPlatform;
+        } else if self.has_multiarch || self.bundled_sonames.iter().any(|s| s.contains("libgtk")) {
+            self.archetype = AppArchetype::GtkDesktop;
+        } else {
+            self.archetype = AppArchetype::StandardCli;
         }
     }
 }
@@ -61,6 +78,7 @@ pub fn scan_pkgdir(base: &Path, dir: &Path, res: &mut ScanResult) {
                         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
 
                         if path_str.contains("-linux-gnu") { res.has_multiarch = true; }
+                        if path_str.contains("usr/share/icons") { res.has_icons = true; }
                         if path_str.starts_with("usr/local/") {
                             res.has_usr_local = true;
                             if res.app_dir.is_empty() {
@@ -93,7 +111,7 @@ pub fn scan_pkgdir(base: &Path, dir: &Path, res: &mut ScanResult) {
                         }
 
                         for bad in &["libgnutls.so", "libnghttp2.so", "libbrotlidec.so", "libbrotlicommon.so"] {
-                            if name.starts_with(bad) && !res.conflicting_libs.contains(&bad.to_string()) {
+                            if name.starts_with(bad) && !res.conflicting_libs.iter().any(|c| c == bad) {
                                 res.conflicting_libs.push(bad.to_string());
                             }
                         }
