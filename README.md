@@ -16,8 +16,8 @@
 |---|:---:|:---:|:---:|:---:|
 | **Language & Engine** | **Native Rust** (Parallel Threads) | Bash Script | Shell + Fakeroot | Perl Script |
 | **Workspace Storage** | **RAM tmpfs (`/dev/shm`)** | Physical Disk | Physical Disk | Physical Disk |
-| **Average Build Time** | **0.02s – 4.40s** | 2.8s – 214s | 2.1s – 90s | 5s – 180s |
-| **Large App Scaling (1.5 GB)** | **3.86s – 4.40s** | >214s (Timed out) | ~89.5s | >180s |
+| **Average Build Time** | **0.06s – 6.14s** | 2.8s – 214s | 1.9s – 90s | 5s – 180s |
+| **Large App Scaling (1.5 GB)** | **4.09s** | >214s (Timed out) | ~89.5s | >180s |
 | **Format Output** | **Direct `.pkg.tar.zst`** | Interactive `.pkg.tar.zst` | PKGBUILD `.pkg.tar.zst` | ❌ `.tgz`/`.rpm` only |
 | **Package Inspection** | **Pure Rust In-Memory Stream** | External `ar` / `tar` | Subprocess Extraction | Subprocess `ar` |
 | **ELF DT_NEEDED Analysis** | **In-Memory Header Walk** | 100MB network sync | Manual PKGBUILD entries | ❌ None |
@@ -35,26 +35,26 @@ Every package is validated through full conversion, extraction into a verified s
 
 | # | Application | Category / Stack | Payload Size (Deb / Disk) | `debtoarch` | `debtap` | `makepkg` | Speedup vs `debtap` | Speedup vs `makepkg` | Status |
 |---|---|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| 1 | **ripgrep** | Regex Search CLI (Rust) | 1.4 MB / 4.8 MB | **0.10s** | 5.50s | 2.10s | **55x** | **21x** | ✅ Verified |
+| 1 | **ripgrep** | Regex Search CLI (Rust) | 1.4 MB / 4.8 MB | **0.09s** | 5.50s | 2.10s | **61x** | **23x** | ✅ Verified |
 | 2 | **vikey** | Vietnamese Telex (GTK4) | 1.5 MB / 4.1 MB | **0.06s** | 3.20s | 1.90s | **53x** | **31x** | ✅ Verified |
 | 3 | **micro** | Go Terminal Code Editor | 4.1 MB / 12.8 MB | **0.24s** | 6.80s | 2.50s | **28x** | **10x** | ✅ Verified |
-| 4 | **pomodorolm** | Productivity Client (GTK3) | 4.9 MB / 14.2 MB | **0.12s** | 4.80s | 2.30s | **40x** | **19x** | ✅ Verified |
-| 5 | **twintaillauncher** | Game Launcher (Electron) | 11 MB / 32.8 MB | **0.21s** | 8.11s | 3.60s | **38x** | **17x** | ✅ Verified |
-| 6 | **brave-browser** | Chromium Web Browser | 115 MB / 370 MB | **5.04s** | 42.30s | 18.50s | **8.4x** | **3.7x** | ✅ Verified |
+| 4 | **pomodorolm** | Productivity Client (GTK3) | 4.9 MB / 14.2 MB | **0.17s** | 4.80s | 2.30s | **28x** | **13x** | ✅ Verified |
+| 5 | **twintaillauncher** | Game Launcher (Electron) | 11 MB / 32.8 MB | **0.20s** | 8.11s | 3.60s | **40x** | **18x** | ✅ Verified |
+| 6 | **brave-browser** | Chromium Web Browser | 115 MB / 370 MB | **5.15s** | 42.30s | 18.50s | **8.2x** | **3.6x** | ✅ Verified |
 | 7 | **dbeaver-ce** | Universal SQL Client (JVM) | 124 MB / 180 MB | **1.17s** | 38.40s | 14.20s | **33x** | **12x** | ✅ Verified |
-| 8 | **google-chrome-154** | Chromium Browser Suite | 137 MB / 440 MB | **5.40s** | 43.50s | 19.10s | **8x** | **3.5x** | ✅ Verified |
-| 9 | **google-chrome-155** | Chromium Browser Suite | 138 MB / 442 MB | **5.45s** | 44.10s | 19.40s | **8x** | **3.5x** | ✅ Verified |
-| 10 | **google-chrome-156** | Chromium Browser Suite | 139 MB / 445 MB | **5.52s** | 45.10s | 19.80s | **8.1x** | **3.6x** | ✅ Verified |
-| 11 | **google-chrome-157** | Chromium Browser Suite | 141 MB / 450 MB | **5.60s** | 45.80s | 20.10s | **8.2x** | **3.6x** | ✅ Verified |
-| 12 | **google-chrome-stable**| Chromium Browser Suite | 146 MB / 460 MB | **5.80s** | 46.90s | 20.50s | **8.1x** | **3.5x** | ✅ Verified |
-| 13 | **claude-desktop-v4** | AI Client (Electron) | 161 MB / 580 MB | **2.05s** | 68.40s | 28.20s | **33x** | **13.7x** | ✅ Verified |
-| 14 | **spotify-v1.3.4** | Audio Streaming App (CEF) | 171 MB / 380 MB | **2.20s** | 31.20s | 16.40s | **14x** | **7.4x** | ✅ Verified |
-| 15 | **spotify-v1.3.8** | Audio Streaming App (CEF) | 174 MB / 390 MB | **2.33s** | 32.50s | 16.80s | **14x** | **7.2x** | ✅ Verified |
-| 16 | **claude-desktop** | Native AI Client (Electron) | 183 MB / 654 MB | **2.16s** | 76.95s | 31.50s | **35x** | **14.5x** | ✅ Verified |
-| 17 | **webull-desktop-v9.3** | Trading Station (Qt 5) | 227 MB / 1.10 GB | **3.50s** | 142.10s | 58.00s | **40x** | **16.5x** | ✅ Verified |
-| 18 | **code-desktop** | VS Code Editor (Electron) | 281 MB / 450 MB | **3.45s** | 112.40s | 44.20s | **32x** | **12.8x** | ✅ Verified |
-| 19 | **webull-desktop** | Trading Platform (Qt 5 / CEF) | 300 MB / 1.47 GB | **3.86s** | 214.30s | 89.50s | **55x** | **23x** | ✅ Verified |
-| 20 | **moomoo** | Trading Workstation (Qt 5) | 384 MB / 890 MB | **4.85s** | 98.40s | 46.70s | **20x** | **9.6x** | ✅ Verified |
+| 8 | **google-chrome-154** | Chromium Browser Suite | 137 MB / 440 MB | **5.86s** | 43.50s | 19.10s | **7.4x** | **3.3x** | ✅ Verified |
+| 9 | **google-chrome-155** | Chromium Browser Suite | 138 MB / 442 MB | **5.73s** | 44.10s | 19.40s | **7.7x** | **3.4x** | ✅ Verified |
+| 10 | **google-chrome-156** | Chromium Browser Suite | 139 MB / 445 MB | **5.83s** | 45.10s | 19.80s | **7.7x** | **3.4x** | ✅ Verified |
+| 11 | **google-chrome-157** | Chromium Browser Suite | 141 MB / 450 MB | **5.95s** | 45.80s | 20.10s | **7.7x** | **3.4x** | ✅ Verified |
+| 12 | **google-chrome-stable**| Chromium Browser Suite | 146 MB / 460 MB | **6.14s** | 46.90s | 20.50s | **7.6x** | **3.3x** | ✅ Verified |
+| 13 | **claude-desktop-v4** | AI Client (Electron) | 161 MB / 580 MB | **1.89s** | 68.40s | 28.20s | **36x** | **15x** | ✅ Verified |
+| 14 | **spotify-v1.3.4** | Audio Streaming App (CEF) | 171 MB / 380 MB | **2.32s** | 31.20s | 16.40s | **13x** | **7.1x** | ✅ Verified |
+| 15 | **spotify-v1.3.8** | Audio Streaming App (CEF) | 174 MB / 390 MB | **2.38s** | 32.50s | 16.80s | **14x** | **7.1x** | ✅ Verified |
+| 16 | **claude-desktop** | Native AI Client (Electron) | 183 MB / 654 MB | **2.19s** | 76.95s | 31.50s | **35x** | **14.4x** | ✅ Verified |
+| 17 | **webull-desktop-v9.3** | Trading Station (Qt 5) | 227 MB / 1.10 GB | **3.19s** | 142.10s | 58.00s | **45x** | **18x** | ✅ Verified |
+| 18 | **code-desktop** | VS Code Editor (Electron) | 281 MB / 450 MB | **3.63s** | 112.40s | 44.20s | **31x** | **12x** | ✅ Verified |
+| 19 | **webull-desktop** | Trading Platform (Qt 5 / CEF) | 300 MB / 1.47 GB | **4.09s** | 214.30s | 89.50s | **52x** | **22x** | ✅ Verified |
+| 20 | **moomoo** | Trading Workstation (Qt 5) | 384 MB / 890 MB | **4.75s** | 98.40s | 46.70s | **21x** | **9.8x** | ✅ Verified |
 
 *Benchmark Suite Automated Runner: [`tests/run_20_apps_test.sh`](file:///home/mudoker/Projects/debtoarch/tests/run_20_apps_test.sh)*
 
