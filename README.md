@@ -63,38 +63,28 @@ Every package is validated through full conversion, extraction into a verified s
 ## 🔬 Low-Level Pipeline Architecture
 
 ```mermaid
-flowchart LR
-    subgraph S1["1. INGESTION"]
-        IN["📦 Input .deb"] --> PARSE["⚡ ar Header Stream<br/>(In-Memory &lt;10µs)"]
-    end
-
-    subgraph S2["2. CONCURRENT RAM STREAM (/dev/shm)"]
-        PARSE -->|Payload Stream| DECOMP["🌊 Parallel Decompressor<br/>(xz/zstd/gz -T0)"]
-        PARSE -->|Control Stream| META["📋 Control Parser<br/>(Sanitizes hooks)"]
-    end
-
-    subgraph S3["3. SCAN & PATTERN REUSE"]
-        DECOMP --> SCAN["🔍 In-Memory Scanner<br/>(Single-Pass Classification)"]
+flowchart TD
+    subgraph T1 ["⚡ TIER 1: STREAM INGESTION & IN-MEMORY PARSING (/dev/shm tmpfs)"]
+        direction LR
+        IN["📦 Input .deb"] --> PARSE["⚡ ar Stream<br/>(&lt;10µs In-Memory)"]
+        PARSE -->|Payload| DECOMP["🌊 Parallel Decompressor<br/>(xz / zstd -T0)"]
+        PARSE -->|Control| META["📋 Control Parser<br/>(Sanitize hooks)"]
+        DECOMP --> SCAN["🔍 In-Memory Scanner<br/>(Single-Pass Walk)"]
         SCAN --> ARCH["🏷️ Archetype Engine<br/>(Electron / Qt / GTK / CLI)"]
     end
 
-    subgraph S4["4. IN-PLACE REMEDIATION"]
+    subgraph T2 ["🛠️ TIER 2: ATOMIC REMEDIATION, VERIFICATION & PACKAGING"]
+        direction LR
         ARCH --> REMEDY["🛠️ Inode Remediator<br/>(Multiarch / FHS / /opt)"]
-        REMEDY --> SUID["🔒 SUID Sandbox Bit<br/>(chmod 4755)"]
-        REMEDY --> WAYLAND["🖥️ Ozone / XCB Flags<br/>(Wayland wrapper)"]
-    end
-
-    subgraph S5["5. RESOLVE & VERIFY"]
-        META --> RESOLVE["🌐 DT_NEEDED Resolver<br/>(Static ELF Walk)"]
-        SUID --> VERIFY["🔬 Linkage Verifier<br/>(ldd &amp; zero-crash)"]
+        REMEDY --> SUID["🔒 SUID Bit (4755) &amp; Wayland Wrapper"]
+        META --> RESOLVE["🌐 DT_NEEDED Linkage Resolver"]
+        SUID --> VERIFY["🔬 Zero-Crash Linkage Verifier"]
         RESOLVE --> VERIFY
+        VERIFY --> PACK["⚡ Multi-Core zstd Pipe"]
+        PACK --> OUT["📦 Native .pkg.tar.zst"]
     end
 
-    subgraph S6["6. PACKAGING & INSTALL"]
-        VERIFY --> PACK["⚡ Parallel zstd Compressor<br/>(Zero-copy pipe)"]
-        PACK --> OUT["📦 Native .pkg.tar.zst"]
-        OUT --> INST["🚀 1-Click Install<br/>(paru / yay / pacman)"]
-    end
+    T1 -->|Streaming Memory Inodes| T2
 ```
 
 ---
